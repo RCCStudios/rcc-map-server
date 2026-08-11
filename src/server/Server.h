@@ -3,6 +3,7 @@
 #include "../common.h"
 
 #include "../data/UserDatabase.h"
+#include "../data/AvatarManager.h"
 #include "../web/WebServer.h"
 #include "Config.h"
 #include "Job.h"
@@ -21,12 +22,14 @@
 
 class Server {
     friend class UserDatabase;
+    friend class AvatarManager;
     friend class WebServer;
 
     RM_DECLARE_SINGLETON(Server)
 
 private:
     UserDatabase *userDatabase = nullptr;
+    AvatarManager *avatarManager = nullptr;
     WebServer *webServer = nullptr;
 
     void inputThreadLoop();

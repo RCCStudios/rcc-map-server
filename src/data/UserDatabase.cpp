@@ -24,12 +24,12 @@ int UserDatabase::init() {
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "OTP pool initialized");
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Initializing SQLite DB");
 
-    if (not std::filesystem::exists(parentServer->config.userDatabasePath)) {
-        RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, fmt::format("No user database file found. A new one will be created at path \"{}\"", parentServer->config.userDatabasePath));
+    if (not std::filesystem::exists(parentServer->config.userDbPath)) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, fmt::format("No user database file found. A new one will be created at path \"{}\"", parentServer->config.userDbPath));
 
         try {
-            std::filesystem::create_directory("data");
-            db = std::make_unique<SQLite::Database>(parentServer->config.userDatabasePath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+            std::filesystem::create_directory(std::filesystem::path(parentServer->config.userDbPath).parent_path());
+            db = std::make_unique<SQLite::Database>(parentServer->config.userDbPath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
 
             std::stringstream stream;
             stream << R"(CREATE TABLE "users" ("tokenX" INTEGER, "tokenY" INTEGER, "idX" INTEGER, "idY" INTEGER, "username" TEXT, "telegram" TEXT, )";
@@ -46,7 +46,7 @@ int UserDatabase::init() {
             return RM_ERROR_CODE_LIB_SQLITE;
         }
     } else {
-        db = std::make_unique<SQLite::Database>(parentServer->config.userDatabasePath, SQLite::OPEN_READWRITE);
+        db = std::make_unique<SQLite::Database>(parentServer->config.userDbPath, SQLite::OPEN_READWRITE);
     }
 
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "SQLite DB initialized");

@@ -1,12 +1,10 @@
 #pragma once
 
 #include <functional>
-#include <condition_variable>
+#include <future>
 
 struct Job {
     std::function<int()> fun;
-    std::condition_variable *cv = nullptr;
-    int *code = nullptr;
-    bool *done = nullptr;
+    std::shared_ptr<std::promise<int>> returnCode = nullptr;
 };
 

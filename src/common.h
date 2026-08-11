@@ -1,5 +1,7 @@
 #pragma once
 
+#include <bitset>
+#include <bits/fs_fwd.h>
 #include <fmt/core.h>
 #include <fmt/chrono.h>
 #include <fmt/color.h>
@@ -55,6 +57,7 @@ public:                                                            \
 #define RM_HTTP_CODE_OK 200
 #define RM_HTTP_CODE_BAD_REQUEST 400
 #define RM_HTTP_CODE_UNAUTHORIZED 401
+#define RM_HTTP_CODE_NOT_FOUND 404
 #define RM_HTTP_CODE_TOO_MANY_REQUESTS 429
 #define RM_HTTP_CODE_INTERNAL_ERROR 500
 
@@ -148,10 +151,27 @@ inline bool checkStringForValidHex(std::string string, const uint32_t len = 0) {
         return false;
     }
 
-    const std::vector<char> hexCharacters = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+    constexpr int lookupTable[256] = {
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 0
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 1
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 2
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, // 3
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 4
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 5
+        -1, 10, 11, 12, 13, 14, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 6
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 7
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 8
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 9
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // a
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // b
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // c
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // d
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // e
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // f
+    };
 
     for (const char &character: string) {
-        if (std::find(begin(hexCharacters), end(hexCharacters), character) == end(hexCharacters)) {
+        if (lookupTable[character] == -1) {
             RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse string (\"{}\") as a HEX string: invalid character '{}' for a HEX number", string, character));
             return false;
         }
@@ -211,6 +231,97 @@ inline bool intToHexString(T val, std::string &result, uint32_t len = 0) {
     std::stringstream stream;
     stream << std::setfill('0') << std::setw(len) << std::hex << val;
     result = std::string(stream.str());
+
+    return true;
+}
+
+inline bool checkStringForValidBase64(std::string string, const uint32_t len = 0) {
+    if (len != 0 and string.size() != len) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse string (\"{}\") as a Base64 string: failed length test: must be {}, got {}", string, len, string.size()));
+        return false;
+    }
+
+    constexpr int lookupTable[256] = {
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 0
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 1
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63, // 2
+        52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1, -1, -1, // 3
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, // 4
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1, // 5
+        -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, // 6
+        41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1, // 7
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 8
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // 9
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // a
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // b
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // c
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // d
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // e
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, // f
+    };
+
+    for (size_t i = 0; i < string.size(); i++) {
+        if (string[i] == '=') {
+            if (not (i == string.size() - 1 or i == string.size() - 2)) {
+                RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse string (\"{}\") as a Base64 string: padding character '=' is not at the end of input", string));
+                return false;
+            }
+            continue;
+        }
+        if (lookupTable[string[i]] == -1) {
+            RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse string (\"{}\") as a Base64 string: invalid character '{}' for a Base64 number", string, string[i]));
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool base64StringToAsciiString(const std::string &string, std::string &result, const uint32_t len = 0) {
+    if (not checkStringForValidBase64(string, len)) {
+        return false;
+    }
+
+    size_t padding = 0;
+    if (string[string.size() - 1] == '=') {
+        padding++;
+        if (string[string.size() - 2] == '=') {
+            padding++;
+        }
+    }
+
+    size_t dataSize = string.size() - padding;
+    size_t sizeInBytes = ceil(dataSize / 4) * 3 - padding;
+    result.reserve(sizeInBytes);
+
+    constexpr char lookupTable[256] = {
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+        52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, 0, -1, -1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+        -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+        41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    };
+
+    int buffer = 0;
+    int bitsTillDump = -8;
+    for (size_t i = 0; i < dataSize; i++) {
+        buffer = (buffer << 6) | lookupTable[string[i]];
+        bitsTillDump += 6;
+        if (bitsTillDump >= 0) {
+            result.push_back(static_cast<char>((buffer >> bitsTillDump) & 0xFF));
+            bitsTillDump -= 8;
+        }
+    }
 
     return true;
 }

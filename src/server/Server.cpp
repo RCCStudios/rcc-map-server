@@ -10,6 +10,7 @@
 #include <fstream>
 #include <chrono>
 #include <filesystem>
+#include <future>
 
 std::unique_ptr<Server> Server::singletonInstance = nullptr;
 bool Server::isInitialized = false;
@@ -86,30 +87,24 @@ int Server::destroy() {
         signal(sig, SIG_DFL);
     }
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Handlers stopped");
-
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Doing final jobs");
-
-    // do some final jobs
-    unloadWebServer();
-    unloadDatabases();
-
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Final jobs done");
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Stopping threads");
 
-    workerCV.notify_all();
-    workerThread.join();
+    unloadWebServer();
+    webServerCV.notify_all();
+    webServerThread.join();
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Worker thread joined");
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web server thread joined");
 
     inputCV.notify_all();
     inputThread.join();
 
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Input thread joined");
 
-    webServerCV.notify_all();
-    webServerThread.join();
+    workerCV.notify_all();
+    workerThread.join();
+    unloadDatabases();
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web server thread joined");
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Worker thread joined");
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Threads stopped");
 
     isInitialized = false;
@@ -147,6 +142,14 @@ void Server::workerThreadLoop() {
         workerCV.wait(uniqueLocker, [this] { return not jobsToDo.empty() or not running; });
 
         if (not running) {
+            while (not jobsToDo.empty()) {
+                Job currentJob = jobsToDo.front();
+                jobsToDo.pop();
+                if (currentJob.returnCode != nullptr) {
+                    currentJob.returnCode->set_value(RM_HTTP_CODE_OK);
+                }
+                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Cancelled a job");
+            }
             break;
         }
 
@@ -169,14 +172,8 @@ void Server::workerThreadLoop() {
             terminate();
         }
 
-        if (currentJob.done != nullptr) {
-            *currentJob.done = true;
-        }
-        if (currentJob.code != nullptr) {
-            *currentJob.code = returnCode;
-        }
-        if (currentJob.cv != nullptr) {
-            currentJob.cv->notify_all();
+        if (currentJob.returnCode != nullptr) {
+            currentJob.returnCode->set_value(returnCode);
         }
     }
 }
@@ -212,22 +209,28 @@ void Server::webServerThreadLoop() {
 }
 
 void Server::executeJobAsync(const std::function<int()> &job) {
+    if (not running) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, "Failed to execute a job: the server object is not initialized");
+        return;
+    }
+
     jobsToDo.emplace(job);
     workerCV.notify_all();
 }
 
 int Server::executeJob(const std::function<int()> &job) {
-    int returnCode = 0;
-    bool done = false;
-    std::mutex mutex;
-    std::unique_lock<std::mutex> jobLocker(mutex);
-    std::condition_variable cv;
+    if (not running) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, "Failed to execute a job: the server object is not initialized");
+        return RM_ERROR_CODE_NOT_INITIALIZED;
+    }
 
-    jobsToDo.emplace(job, &cv, &returnCode, &done);
+    std::shared_ptr<std::promise<int>> promise = std::make_shared<std::promise<int>>();
+    std::future<int> future = promise->get_future();
+
+    jobsToDo.emplace(job, std::move(promise));
     workerCV.notify_all();
 
-    cv.wait(jobLocker, [&done] { return done; });
-    return returnCode;
+    return future.get();
 }
 
 void Server::processInput() {
@@ -279,8 +282,21 @@ void Server::processInput() {
                 RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse command \"{}\": string to token conversion failed", inputString));
                 return;
             }
-            UUIDv4::UUID token = UUIDv4::UUID::fromStrFactory(inputArgs[2]);
-            executeJob([this, token] { return userDatabase->removeUserByToken(token); });
+            User user;
+            user.token = UUIDv4::UUID::fromStrFactory(inputArgs[2]);
+
+            if (executeJob([this, &user] { return userDatabase->getUserIDByToken(user); }) != RM_HTTP_CODE_OK) {
+                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Command execution failed");
+                return;
+            }
+            if (executeJob([this, &user] { return userDatabase->removeUserByToken(user.token); }) != RM_HTTP_CODE_OK) {
+                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Command execution failed");
+                return;
+            }
+            if (executeJob([this, &user] { return avatarManager->remove(user.id); }) != RM_HTTP_CODE_OK) {
+                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Command execution failed");
+                return;
+            }
             return;
         }
 
@@ -362,7 +378,8 @@ int Server::loadConfig() {
         RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, fmt::format("No config file found. A new one will be created at path \"{}\"", config.path));
 
         try {
-            YAMLConfig["user_db_path"] = config.userDatabasePath;
+            YAMLConfig["user_db_path"] = config.userDbPath;
+            YAMLConfig["avatar_dir_path"] = config.avatarDirPath;
 
             YAMLConfig["server_cert_path"] = config.serverCertPath;
             YAMLConfig["server_private_key_path"] = config.serverPrivateKeyPath;
@@ -377,7 +394,7 @@ int Server::loadConfig() {
             YAMLConfig["snapshot_interval"] = config.snapshotInterval;
             YAMLConfig["dump_interval"] = config.dumpInterval;
 
-            std::filesystem::create_directories("config");
+            std::filesystem::create_directories(std::filesystem::path(config.path).parent_path());
 
             std::ofstream configFile(config.path, std::ios::trunc);
             configFile << YAMLConfig;
@@ -390,7 +407,8 @@ int Server::loadConfig() {
         try {
             YAMLConfig = YAML::LoadFile(config.path);
 
-            config.userDatabasePath = YAMLConfig["user_db_path"].as<std::string>();
+            config.userDbPath = YAMLConfig["user_db_path"].as<std::string>();
+            config.avatarDirPath = YAMLConfig["avatar_dir_path"].as<std::string>();
 
             config.serverCertPath = YAMLConfig["server_cert_path"].as<std::string>();
             config.serverPrivateKeyPath = YAMLConfig["server_private_key_path"].as<std::string>();
@@ -421,6 +439,12 @@ int Server::loadDatabases() {
         RM_LOG(RM_LOG_LEVEL_PREFIX_FATAL, RM_LOG_AUTO_PREFIX, fmt::format("Failed to initialize a UserDatabase object (error code {}). See above for the errors", static_cast<int>(code)));
         return code;
     }
+
+    avatarManager = AvatarManager::getInstance();
+    if ((code = avatarManager->init())) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_FATAL, RM_LOG_AUTO_PREFIX, fmt::format("Failed to initialize a AvatarManager object (error code {}). See above for the errors", static_cast<int>(code)));
+        return code;
+    }
     return 0;
 }
 
@@ -438,8 +462,14 @@ int Server::unloadDatabases() {
         RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to destroy a UserDatabase object (error code {}). See above for the errors", static_cast<int>(code)));
         return code;
     }
-
     UserDatabase::releaseInstance();
+
+    if ((code = avatarManager->destroy())) {
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to destroy a AvatarManager object (error code {}). See above for the errors", static_cast<int>(code)));
+        return code;
+    }
+    AvatarManager::releaseInstance();
+
     return 0;
 }
 

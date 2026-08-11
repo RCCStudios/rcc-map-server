@@ -5,7 +5,8 @@
 
 struct Config {
     std::string path = "config/config.yml";
-    std::string userDatabasePath = "data/userdb.sql";
+    std::string userDbPath = "data/userdb.sql";
+    std::string avatarDirPath = "data/avatar/";
 
     std::string serverCertPath = "web/cert.pem";
     std::string serverPrivateKeyPath = "web/key.pem";
