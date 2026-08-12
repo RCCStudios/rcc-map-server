@@ -28,13 +28,6 @@ int Server::init() {
     restartRequired = false;
     isInitialized = true;
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Initializing threads");
-
-    workerThread = std::thread(&Server::workerThreadLoop, this);
-    std::stringstream workerThreadIdStringStream;
-    workerThreadIdStringStream << workerThread.get_id();
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, fmt::format("Worker thread: {}", workerThreadIdStringStream.str()));
-
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Doing initial jobs");
 
     nextDump = time(nullptr);
@@ -55,6 +48,26 @@ int Server::init() {
 
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Initial jobs done");
 
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Preparing for signal handling");
+    sigset_t waitSet;
+    sigemptyset(&waitSet);
+    for (const int &signal: std::vector<int>({RM_HANDLEABLE_SIGNALS})) {
+        sigaddset(&waitSet, signal);
+    }
+    pthread_sigmask(SIG_BLOCK, &waitSet, nullptr);
+
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Initializing threads");
+
+    signalHandlerThread = std::thread(&Server::signalHandlerThreadLoop, this);
+    std::stringstream signalHandlerThreadIdStringStream;
+    signalHandlerThreadIdStringStream << signalHandlerThread.get_id();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, fmt::format("Signal handler thread: {}", signalHandlerThreadIdStringStream.str()));
+
+    workerThread = std::thread(&Server::workerThreadLoop, this);
+    std::stringstream workerThreadIdStringStream;
+    workerThreadIdStringStream << workerThread.get_id();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, fmt::format("Worker thread: {}", workerThreadIdStringStream.str()));
+
     inputThread = std::thread(&Server::inputThreadLoop, this);
     std::stringstream inputThreadIdStringStream;
     inputThreadIdStringStream << inputThread.get_id();
@@ -67,12 +80,6 @@ int Server::init() {
 
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Threads initialized");
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Initializing signal handlers");
-    for (const int &sig: std::vector<int>{SIGTERM, SIGSEGV, SIGINT, SIGILL, SIGABRT, SIGFPE}) {
-        signal(sig, [](const int signal) { Server::getInstance()->terminate(signal); });
-    }
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Handlers initialized");
-
     return 0;
 }
 
@@ -82,30 +89,20 @@ int Server::destroy() {
         return RM_ERROR_CODE_NOT_INITIALIZED;
     }
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Stopping signal handlers");
-    for (const int &sig: std::vector<int>{SIGTERM, SIGSEGV, SIGINT, SIGILL, SIGABRT, SIGFPE}) {
-        signal(sig, SIG_DFL);
-    }
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Handlers stopped");
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Stopping threads");
 
+    stopWebServerThread();
+    stopInputThread();
+    stopWorkerThread();
+    stopSignalHandlerThread();
+
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Threads stopped");
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Doing final jobs");
+
     unloadWebServer();
-    webServerCV.notify_all();
-    webServerThread.join();
-
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web server thread joined");
-
-    inputCV.notify_all();
-    inputThread.join();
-
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Input thread joined");
-
-    workerCV.notify_all();
-    workerThread.join();
     unloadDatabases();
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Worker thread joined");
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Threads stopped");
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Final jobs done");
 
     isInitialized = false;
     return 0;
@@ -136,19 +133,38 @@ int Server::run() {
     return code;
 }
 
+void Server::signalHandlerThreadLoop() {
+    sigset_t waitSet;
+    sigemptyset(&waitSet);
+    for (const int &signal: std::vector<int>({RM_HANDLEABLE_SIGNALS})) {
+        sigaddset(&waitSet, signal);
+    }
+
+    timespec timeout{.tv_sec = 0, .tv_nsec = 200'000'000};
+
+    while (running) {
+        int sig = sigtimedwait(&waitSet, nullptr, &timeout);
+        if (sig > 0) {
+            terminate(sig);
+        }
+    }
+}
+
 void Server::workerThreadLoop() {
     while (running) {
         std::unique_lock<std::mutex> uniqueLocker(workerMutex);
         workerCV.wait(uniqueLocker, [this] { return not jobsToDo.empty() or not running; });
 
         if (not running) {
-            while (not jobsToDo.empty()) {
-                Job currentJob = jobsToDo.front();
-                jobsToDo.pop();
-                if (currentJob.returnCode != nullptr) {
-                    currentJob.returnCode->set_value(RM_HTTP_CODE_OK);
+            if (not jobsToDo.empty()) {
+                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, fmt::format("Going to drop a total of {} jobs", jobsToDo.size()));
+                while (not jobsToDo.empty()) {
+                    Job currentJob = jobsToDo.front();
+                    jobsToDo.pop();
+                    if (currentJob.returnCode != nullptr) {
+                        currentJob.returnCode->set_value(RM_HTTP_CODE_SERVICE_UNAVAILABLE);
+                    }
                 }
-                RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Cancelled a job");
             }
             break;
         }
@@ -214,21 +230,24 @@ void Server::executeJobAsync(const std::function<int()> &job) {
         return;
     }
 
+    std::unique_lock<std::mutex> uniqueLocker(workerMutex);
     jobsToDo.emplace(job);
     workerCV.notify_all();
 }
 
 int Server::executeJob(const std::function<int()> &job) {
     if (not running) {
-        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, "Failed to execute a job: the server object is not initialized");
-        return RM_ERROR_CODE_NOT_INITIALIZED;
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, "Failed to execute a job: worker thread is not running");
+        return RM_HTTP_CODE_SERVICE_UNAVAILABLE;
     }
 
-    std::shared_ptr<std::promise<int>> promise = std::make_shared<std::promise<int>>();
+    std::shared_ptr<std::promise<int> > promise = std::make_shared<std::promise<int> >();
     std::future<int> future = promise->get_future();
 
+    std::unique_lock<std::mutex> uniqueLocker(workerMutex);
     jobsToDo.emplace(job, std::move(promise));
     workerCV.notify_all();
+    uniqueLocker.unlock();
 
     return future.get();
 }
@@ -454,6 +473,32 @@ int Server::loadWebServer() {
         RM_LOG(RM_LOG_LEVEL_PREFIX_FATAL, RM_LOG_AUTO_PREFIX, fmt::format("Failed to initialize a WebServer object (error code {}). See above for the errors", static_cast<int>(code)));
         return code;
     }
+    return 0;
+}
+
+int Server::stopSignalHandlerThread() {
+    signalHandlerThread.join();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Signal handler thread joined");
+    return 0;
+}
+
+int Server::stopWorkerThread() {
+    workerCV.notify_all();
+    workerThread.join();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Worker thread joined");
+    return 0;
+}
+
+int Server::stopInputThread() {
+    inputThread.join();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Input thread joined");
+    return 0;
+}
+
+int Server::stopWebServerThread() {
+    webServer->stopListening();
+    webServerThread.join();
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web server thread joined");
     return 0;
 }
 

@@ -25,6 +25,7 @@ private:
 
     std::unique_ptr<OTPPool> otpPool = nullptr;
     std::list<httplib::ws::WebSocket *> openWebSockets{};
+    std::mutex openWebSocketsMutex;
 
     Server *parentServer = nullptr;
     int code = 0;
@@ -44,8 +45,9 @@ private:
 #endif
 
 public:
-    [[nodiscard]] bool hasOpenWebsockets() const { return not openWebSockets.empty(); }
+    [[nodiscard]] bool hasOpenWebsockets();
 
     int listen();
+    int stopListening();
     int sendToWebSockets(const std::string &message);
 };

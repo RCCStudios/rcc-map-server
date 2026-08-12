@@ -19,7 +19,7 @@ class OTPPool {
     std::list<std::tuple<OTP, UUIDv4::UUID, std::time_t>> pool{};
 
     public:
-    explicit OTPPool(uint32_t maxSize, uint32_t timeToLive);
+    OTPPool(uint32_t maxSize, uint32_t timeToLive);
     ~OTPPool();
 
     OTP getOTP(UUIDv4::UUID token);

@@ -32,6 +32,7 @@ private:
     AvatarManager *avatarManager = nullptr;
     WebServer *webServer = nullptr;
 
+    void signalHandlerThreadLoop();
     void inputThreadLoop();
     void workerThreadLoop();
     void webServerThreadLoop();
@@ -47,6 +48,13 @@ private:
     int loadDatabases();
     int loadWebServer();
 
+    // stop threads
+
+    int stopSignalHandlerThread();
+    int stopWorkerThread();
+    int stopInputThread();
+    int stopWebServerThread();
+
     // unload jobs
 
     int unloadDatabases();
@@ -58,20 +66,16 @@ private:
     int scheduleNextDump();
     int dumpTelemetry();
 
-    std::mutex workerMutex;
-    std::thread workerThread;
-    std::condition_variable workerCV;
-
-    std::mutex inputMutex;
-    std::thread inputThread;
-    std::condition_variable inputCV;
-
-    std::mutex webServerMutex;
-    std::thread webServerThread;
-    std::condition_variable webServerCV;
-
     std::mutex mainMutex;
     std::condition_variable mainCV;
+
+    std::mutex workerMutex;
+    std::condition_variable workerCV;
+    std::thread workerThread;
+
+    std::thread signalHandlerThread;
+    std::thread inputThread;
+    std::thread webServerThread;
 
     std::queue<Job> jobsToDo;
 

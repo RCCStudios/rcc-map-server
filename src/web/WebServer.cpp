@@ -396,7 +396,10 @@ int WebServer::init() {
                     return;
                 }
 
-                openWebSockets.push_back(&webSocket);
+                {
+                    std::lock_guard<std::mutex> lock(openWebSocketsMutex);
+                    openWebSockets.push_back(&webSocket);
+                }
                 RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("WebSocket connection opened (pointer {})", static_cast<void *>(&webSocket)));
 
                 std::string _;
@@ -406,7 +409,10 @@ int WebServer::init() {
                     }
                 }
 
-                openWebSockets.remove(&webSocket);
+                {
+                    std::lock_guard<std::mutex> lock(openWebSocketsMutex);
+                    openWebSockets.remove(&webSocket);
+                }
                 RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("WebSocket connection closed (pointer {})", static_cast<void *>(&webSocket)));
             },
             [](const std::vector<std::string> &protocols) { return protocols[0]; });
@@ -429,16 +435,6 @@ int WebServer::destroy() {
         return RM_ERROR_CODE_NOT_INITIALIZED;
     }
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Stopping web interactions");
-    for (httplib::ws::WebSocket *const webSocket: openWebSockets) {
-        webSocket->close(httplib::ws::CloseStatus::GoingAway, "Server is shutting down");
-    }
-    openWebSockets.clear();
-
-    webServer->wait_until_ready();
-    webServer->stop();
-
-    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web interactions stopped");
     isInitialized = false;
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "WebServer object destroyed");
 
@@ -458,6 +454,11 @@ int WebServer::parseAuthHeader(const std::string &header, UUIDv4::UUID &token) {
     return RM_HTTP_CODE_OK;
 }
 
+bool WebServer::hasOpenWebsockets() {
+    std::lock_guard<std::mutex> lock(openWebSocketsMutex);
+    return not openWebSockets.empty();
+}
+
 int WebServer::listen() {
 #ifdef RM_SSL_SUPPORT
     RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Using HTTPS protocol");
@@ -471,7 +472,22 @@ int WebServer::listen() {
     return 0;
 }
 
+int WebServer::stopListening() {
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Stopping web interactions");
+    std::lock_guard<std::mutex> lock(openWebSocketsMutex);
+    for (httplib::ws::WebSocket *const webSocket: openWebSockets) {
+        webSocket->close(httplib::ws::CloseStatus::GoingAway, "Server is shutting down");
+    }
+    openWebSockets.clear();
+
+    webServer->stop();
+
+    RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, "Web interactions stopped");
+    return 0;
+}
+
 int WebServer::sendToWebSockets(const std::string &message) {
+    std::lock_guard<std::mutex> lock(openWebSocketsMutex);
     for (httplib::ws::WebSocket *const webSocket: openWebSockets) {
         if (webSocket->is_open()) {
             webSocket->send(message);

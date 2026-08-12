@@ -6,6 +6,8 @@
 #include <fmt/chrono.h>
 #include <fmt/color.h>
 
+#define RM_HANDLEABLE_SIGNALS SIGTERM, SIGINT
+
 #define RM_LOG_AUTO_PREFIX __PRETTY_FUNCTION__
 
 #define RM_LOG_LEVEL_PREFIX_TRACE " [TRACE] "
@@ -60,6 +62,7 @@ public:                                                            \
 #define RM_HTTP_CODE_NOT_FOUND 404
 #define RM_HTTP_CODE_TOO_MANY_REQUESTS 429
 #define RM_HTTP_CODE_INTERNAL_ERROR 500
+#define RM_HTTP_CODE_SERVICE_UNAVAILABLE 503
 
 #define RM_ERROR_CODE_THRESHOLD 600
 
