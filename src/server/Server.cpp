@@ -312,7 +312,7 @@ void Server::processInput() {
                 RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Command execution failed");
                 return;
             }
-            if (executeJob([this, &user] { return avatarManager->remove(user.id); }) != RM_HTTP_CODE_OK) {
+            if (executeJob([this, &user] { return avatarManager->removeAvatarByUserID(user.id); }) != RM_HTTP_CODE_OK) {
                 RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, "Command execution failed");
                 return;
             }
@@ -381,11 +381,11 @@ void Server::processInput() {
             return;
         }
 
-        RM_LOG(RM_LOG_LEVEL_PREFIX_INFO, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse command \"{}\": unknown subcommand", inputString));
+        RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse command \"{}\": unknown subcommand", inputString));
         return;
     }
 
-    RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse command \"{}\": unrecognized command", inputString));
+    RM_LOG(RM_LOG_LEVEL_PREFIX_ERROR, RM_LOG_AUTO_PREFIX, fmt::format("Failed to parse command \"{}\": unknown command", inputString));
 }
 
 int Server::loadConfig() {
@@ -398,6 +398,7 @@ int Server::loadConfig() {
 
         try {
             YAMLConfig["user_db_path"] = config.userDbPath;
+            YAMLConfig["avatar_db_path"] = config.avatarDbPath;
             YAMLConfig["avatar_dir_path"] = config.avatarDirPath;
 
             YAMLConfig["server_cert_path"] = config.serverCertPath;
@@ -427,6 +428,7 @@ int Server::loadConfig() {
             YAMLConfig = YAML::LoadFile(config.path);
 
             config.userDbPath = YAMLConfig["user_db_path"].as<std::string>();
+            config.avatarDbPath = YAMLConfig["avatar_db_path"].as<std::string>();
             config.avatarDirPath = YAMLConfig["avatar_dir_path"].as<std::string>();
 
             config.serverCertPath = YAMLConfig["server_cert_path"].as<std::string>();

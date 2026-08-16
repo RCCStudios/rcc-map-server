@@ -1,12 +1,13 @@
 #pragma once
 
 #include "../common.h"
+#include "Avatar.h"
 
+#include <SQLiteCpp/SQLiteCpp.h>
 #include <uuid_v4.h>
 
 #include <string>
 #include <chrono>
-#include <list>
 
 class Server;
 
@@ -14,7 +15,18 @@ class AvatarManager {
     RM_DECLARE_SINGLETON(AvatarManager)
 
 private:
-    std::list<UUIDv4::UUID> files;
+    std::unique_ptr<SQLite::Database> db;
+
+    UUIDv4::UUIDGenerator<std::mt19937_64> UUIDGenerator;
+
+    std::unique_ptr<SQLite::Statement> checkExistenceByUserIDQuery;
+    std::unique_ptr<SQLite::Statement> checkExistenceByAvatarIDQuery;
+
+    std::unique_ptr<SQLite::Statement> getAvatarIDByUserIDQuery;
+
+    std::unique_ptr<SQLite::Statement> updateAvatarByUserIDQuery;
+    std::unique_ptr<SQLite::Statement> insertAvatarByUserIDQuery;
+    std::unique_ptr<SQLite::Statement> removeAvatarByUserIDQuery;
 
     Server* parentServer = nullptr;
     int code = 0;
@@ -32,8 +44,12 @@ private:
 #endif
 
 public:
-    int checkExistence(const UUIDv4::UUID &uuid, bool &success);
-    int get(const UUIDv4::UUID& uuid, std::string &data);
-    int put(const UUIDv4::UUID& uuid, const std::string& data);
-    int remove(const UUIDv4::UUID& uuid);
+    int checkExistenceByUserID(const UUIDv4::UUID &userID);
+    int checkExistenceByAvatarID(const UUIDv4::UUID &avatarID);
+
+    int getAvatarIDByUserID(Avatar &avatar);
+
+    int getAvatarByAvatarID(Avatar &avatar);
+    int putAvatarByUserID(Avatar &avatar);
+    int removeAvatarByUserID(const UUIDv4::UUID &userID);
 };

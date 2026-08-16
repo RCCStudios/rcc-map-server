@@ -13,4 +13,3 @@ struct User {
 
     Telemetry telemetry{};
 };
-

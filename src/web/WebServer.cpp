@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include "../data/User.h"
+#include "../data/Avatar.h"
 
 #include "../server/Server.h"
 #include "../common.h"
@@ -115,8 +116,8 @@ int WebServer::init() {
             }
 
             if (not avatarString.empty()) {
-                std::string avatarData;
-                if (not base64StringToAsciiString(avatarString, avatarData)) {
+                Avatar avatar;
+                if (not base64StringToAsciiString(avatarString, avatar.data)) {
                     RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request parsing failed: base64 to ASCII conversion failed \"{}\"", avatarString));
                     response.status = static_cast<httplib::StatusCode>(RM_HTTP_CODE_BAD_REQUEST);
                     return;
@@ -126,7 +127,9 @@ int WebServer::init() {
                     return;
                 }
 
-                if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user, &avatarData] { return parentServer->avatarManager->put(user.id, avatarData); }))) != RM_HTTP_CODE_OK) {
+                avatar.userID = user.id;
+
+                if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->putAvatarByUserID(avatar); }))) != RM_HTTP_CODE_OK) {
                     return;
                 }
             }
@@ -166,8 +169,8 @@ int WebServer::init() {
                 data["telegram"] = nullptr;
             }
 
-            if (bool exists; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user, &exists] { return parentServer->avatarManager->checkExistence(user.id, exists); })) == RM_HTTP_CODE_OK) {
-                data["avatarPath"] = "/api/avatar/" + user.id.str();
+            if (Avatar avatar{.userID = user.id}; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->getAvatarIDByUserID(avatar); })) == RM_HTTP_CODE_OK) {
+                data["avatarPath"] = "/api/avatar/" + avatar.avatarID.str();
             } else {
                 data["avatarPath"] = nullptr;
             }
@@ -195,7 +198,8 @@ int WebServer::init() {
                 for (const TelemetryProperty &prop: Telemetry::schema) {
                     if (data[prop.name].is_null()) {
                         continue;
-                    } else if (data[prop.name].type() != prop.type) {
+                    }
+                    if (data[prop.name].type() != prop.type) {
                         throw std::runtime_error(std::string("Wrong type for ") + prop.name);
                     }
                     switch (prop.type) {
@@ -269,8 +273,8 @@ int WebServer::init() {
                     userData["telegram"] = nullptr;
                 }
 
-                if (bool exists; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user, &exists] { return parentServer->avatarManager->checkExistence(user.id, exists); })) == RM_HTTP_CODE_OK) {
-                    userData["avatarPath"] = "/api/avatar/" + user.id.str();
+                if (Avatar avatar{.userID = user.id}; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->getAvatarIDByUserID(avatar); })) == RM_HTTP_CODE_OK) {
+                    userData["avatarPath"] = "/api/avatar/" + avatar.avatarID.str();
                 } else {
                     userData["avatarPath"] = nullptr;
                 }
@@ -370,12 +374,12 @@ int WebServer::init() {
                 return;
             }
 
-            UUIDv4::UUID id = UUIDv4::UUID::fromStrFactory(idString);
-            if (std::string data; (response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &id, &data] { return parentServer->avatarManager->get(id, data); }))) == RM_HTTP_CODE_OK) {
-                response.set_content(data, "image/jpeg");
+            Avatar avatar{.avatarID = UUIDv4::UUID::fromStrFactory(idString)};
+            if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->getAvatarByAvatarID(avatar); }))) == RM_HTTP_CODE_OK) {
+                response.set_content(avatar.data, "image/jpeg");
             }
 
-            RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request satisfied in {}ns; id = {}", endElapsedTimer(), id.str()));
+            RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request satisfied in {}ns; id = {}", endElapsedTimer(), avatar.avatarID.str()));
         });
 
         webServer->WebSocket(
@@ -442,7 +446,7 @@ int WebServer::destroy() {
 }
 
 int WebServer::parseAuthHeader(const std::string &header, UUIDv4::UUID &token) {
-    if (header.size() < 7 and header.substr(0, 7) != "Bearer ") {
+    if (header.size() < 7 or not(header.substr(0, 7) == "Bearer " or header.substr(0, 7) == "bearer.")) {
         RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request auth failed: invalid authorization header \"{}\"", header));
         return RM_HTTP_CODE_UNAUTHORIZED;
     }

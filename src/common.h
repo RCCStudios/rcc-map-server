@@ -5,6 +5,7 @@
 #include <fmt/core.h>
 #include <fmt/chrono.h>
 #include <fmt/color.h>
+#include <uuid_v4.h>
 
 #define RM_HANDLEABLE_SIGNALS SIGTERM, SIGINT
 
@@ -146,6 +147,13 @@ inline std::vector<std::string> splitString(std::string string, const char token
     result.push_back(string.substr(initialPos, std::min(pos, string.size()) - initialPos));
 
     return result;
+}
+
+inline void unpackUUID(const UUIDv4::UUID& uuid, int64_t &x, int64_t &y) {
+    char bytes[16];
+    uuid.bytes(bytes);
+    memcpy(&x, bytes + 8, 8);
+    memcpy(&y, bytes, 8);
 }
 
 inline bool checkStringForValidHex(std::string string, const uint32_t len = 0) {

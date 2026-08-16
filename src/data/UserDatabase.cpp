@@ -96,13 +96,6 @@ int UserDatabase::destroy() {
     return 0;
 }
 
-void UserDatabase::unpackUUID(const UUIDv4::UUID& uuid, int64_t &x, int64_t &y) {
-    char bytes[16];
-    uuid.bytes(bytes);
-    memcpy(&x, bytes + 8, 8);
-    memcpy(&y, bytes, 8);
-}
-
 int UserDatabase::validateUser(const UUIDv4::UUID &token) {
 #ifdef RM_DEBUG
     beginElapsedTimer();
