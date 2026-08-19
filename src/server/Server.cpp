@@ -345,8 +345,11 @@ void Server::processInput() {
                 return;
             }
             std::vector<std::vector<std::string> > tableContents;
-            tableContents.push_back({"token", "id", "username", "telegram"});
-            for (const TelemetryProperty &prop: Telemetry::schema) {
+            tableContents.push_back({"token", "id"});
+            for (const auto &prop: Profile::schema) {
+                tableContents[0].push_back(prop.name);
+            }
+            for (const auto &prop: Telemetry::schema) {
                 tableContents[0].push_back(prop.name);
                 tableContents[0].push_back(prop.name + "TS");
             }
@@ -355,9 +358,15 @@ void Server::processInput() {
                 tableContents[userIndex + 1].reserve(tableContents[0].size());
                 tableContents[userIndex + 1].push_back(users[userIndex].token.str());
                 tableContents[userIndex + 1].push_back(users[userIndex].id.str());
-                tableContents[userIndex + 1].push_back(users[userIndex].username);
-                tableContents[userIndex + 1].push_back(users[userIndex].telegram);
-                for (const TelemetryProperty &prop: users[userIndex].telemetry.data) {
+                for (const auto &prop: users[userIndex].profile.data) {
+                    tableContents[userIndex + 1].push_back(prop.isNull() ? "-" : prop.value);
+                }
+                for (const auto &prop: users[userIndex].telemetry.data) {
+                    if (prop.isNull()) {
+                        tableContents[userIndex + 1].emplace_back("-");
+                        tableContents[userIndex + 1].emplace_back("-");
+                        continue;
+                    }
                     switch (prop.type) {
                         case nlohmann::json::value_t::number_integer:
                             tableContents[userIndex + 1].push_back(std::to_string(std::bit_cast<int64_t>(prop.value)));
@@ -372,7 +381,8 @@ void Server::processInput() {
                             tableContents[userIndex + 1].push_back(std::to_string(static_cast<bool>(prop.value)));
                             break;
                         default:
-                            tableContents[userIndex + 1].emplace_back("-");
+                            RM_LOG(RM_LOG_LEVEL_PREFIX_WARN, RM_LOG_AUTO_PREFIX, fmt::format("Command execution failed: no conversion to string found for field \"{}\"", prop.name));
+                            return;
                     }
                     tableContents[userIndex + 1].push_back(unixtimeToIso8601(prop.timestamp));
                 }

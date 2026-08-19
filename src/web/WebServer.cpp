@@ -54,15 +54,15 @@ int WebServer::init() {
 
             try {
                 nlohmann::json data = nlohmann::json::parse(request.body);
-                try {
-                    // app v0.0.2 compat
-                    strOtp = data["otp"].get<std::string>();
-                    user.username = data["username"].get<std::string>();
-                } catch (std::exception &e) {
-                    // ! REMOVE WHEN APP v0.0.3 RELEASES
-                    // app v0.0.1 compat
-                    strOtp = data["key"].get<std::string>();
-                    user.username = data["name"].get<std::string>();
+
+                for (const auto &prop: user.profile.data) {
+                    if (data[prop.name].is_null()) {
+                        user.profile.data.push_back({.name = prop.name});
+                    }
+                    if (not data[prop.name].is_string()) {
+                        throw std::runtime_error(std::string("Wrong type for ") + prop.name);
+                    }
+                    user.profile.data.push_back({data[prop.name].get<std::string>(), prop.name});
                 }
             } catch (std::exception &e) {
                 RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request parsing failed: {}; body: {}", e.what(), request.body));
@@ -75,10 +75,15 @@ int WebServer::init() {
                 return;
             }
 
-            if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, otp, &user] { return parentServer->userDatabase->finishUserRegistration(otp, user); }))) == RM_HTTP_CODE_OK) {
-                response.set_content(nlohmann::json({{"token", user.token.str()}}).dump(), "application/json");
+            if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, otp, &user] { return parentServer->userDatabase->finishUserRegistration(otp, user); }))) != RM_HTTP_CODE_OK) {
+                return;
             }
 
+            if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user] { return parentServer->userDatabase->updateProfile(user); }))) != RM_HTTP_CODE_OK) {
+                return;
+            }
+
+            response.set_content(nlohmann::json({{"token", user.token.str()}}).dump(), "application/json");
             RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request satisfied in {}ns; token = {}", endElapsedTimer(), user.token.str()));
         });
 
@@ -93,20 +98,23 @@ int WebServer::init() {
                 return;
             }
 
-            bool hasAnythingToUpdate = false;
             std::string avatarString;
 
             try {
                 nlohmann::json data = nlohmann::json::parse(request.body);
-                if (not data["username"].is_null()) {
-                    user.username = data["username"].get<std::string>();
-                    hasAnythingToUpdate = true;
+
+                for (const auto &prop: Profile::schema) {
+                    if (data[prop.name].is_null()) {
+                        user.profile.data.push_back({.name = prop.name});
+                        continue;
+                    }
+                    if (not data[prop.name].is_string()) {
+                        throw std::runtime_error(std::string("Wrong type for ") + prop.name);
+                    }
+                    user.profile.data.push_back({data[prop.name].get<std::string>(), prop.name});
                 }
-                if (not data["telegram"].is_null()) {
-                    user.telegram = data["telegram"].get<std::string>();
-                    hasAnythingToUpdate = true;
-                }
-                if (not data["avatar"].is_null()) {
+
+                if (data["avatar"].is_string()) {
                     avatarString = data["avatar"].get<std::string>();
                 }
             } catch (std::exception &e) {
@@ -134,11 +142,11 @@ int WebServer::init() {
                 }
             }
 
-            if (not hasAnythingToUpdate) {
+            if (user.profile.data.empty()) {
                 return;
             }
 
-            response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user] { return parentServer->userDatabase->updateUserInfo(user); }));
+            response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user] { return parentServer->userDatabase->updateProfile(user); }));
             RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request satisfied in {}ns; token = {}", endElapsedTimer(), user.token.str()));
         });
 
@@ -157,21 +165,18 @@ int WebServer::init() {
             }
 
             nlohmann::json data;
-            if (not user.username.empty()) {
-                data["username"] = user.username;
-            } else {
-                data["username"] = nullptr;
-            }
 
-            if (not user.telegram.empty()) {
-                data["telegram"] = user.telegram;
-            } else {
-                data["telegram"] = nullptr;
+            for (const auto &prop: user.profile.data) {
+                if (prop.isNull()) {
+                    data[prop.name] = nullptr;
+                } else {
+                    data[prop.name] = prop.value;
+                }
             }
-
             if (Avatar avatar{.userID = user.id}; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->getAvatarIDByUserID(avatar); })) == RM_HTTP_CODE_OK) {
                 data["avatarPath"] = "/api/avatar/" + avatar.avatarID.str();
-            } else {
+            }
+            else {
                 data["avatarPath"] = nullptr;
             }
 
@@ -195,8 +200,9 @@ int WebServer::init() {
 
                 nlohmann::json data = nlohmann::json::parse(request.body);
 
-                for (const TelemetryProperty &prop: Telemetry::schema) {
+                for (const auto &prop: Telemetry::schema) {
                     if (data[prop.name].is_null()) {
+                        user.telemetry.data.push_back({.name = prop.name});
                         continue;
                     }
                     if (data[prop.name].type() != prop.type) {
@@ -261,25 +267,18 @@ int WebServer::init() {
                     {"id", user.id.str()}
                 });
 
-                if (not user.username.empty()) {
-                    userData["username"] = user.username;
-                } else {
-                    userData["username"] = nullptr;
+                for (const auto &prop: user.profile.data) {
+                    if (prop.isNull()) {
+                        userData[prop.name] = nullptr;
+                    } else {
+                        userData[prop.name] = prop.value;
+                    }
                 }
-
-                if (not user.telegram.empty()) {
-                    userData["telegram"] = user.telegram;
-                } else {
-                    userData["telegram"] = nullptr;
-                }
-
                 if (Avatar avatar{.userID = user.id}; static_cast<httplib::StatusCode>(parentServer->executeJob([this, &avatar] { return parentServer->avatarManager->getAvatarIDByUserID(avatar); })) == RM_HTTP_CODE_OK) {
                     userData["avatarPath"] = "/api/avatar/" + avatar.avatarID.str();
-                } else {
-                    userData["avatarPath"] = nullptr;
                 }
 
-                for (const TelemetryProperty &prop: user.telemetry.data) {
+                for (const auto &prop: user.telemetry.data) {
                     switch (prop.type) {
                         case nlohmann::json::value_t::number_integer:
                             userData[prop.name] = {{"value", std::bit_cast<int64_t>(prop.value)}, {"timestamp", prop.timestamp}};

@@ -4,12 +4,10 @@
 
 #include "../server/OTPPool.h"
 #include "User.h"
-#include "TelemetryProperty.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <uuid_v4.h>
 
-#include <string>
 #include <chrono>
 
 class Server;
@@ -61,6 +59,6 @@ public:
 
     int removeUserByToken(const UUIDv4::UUID& token); // from terminal terminal "user get"
 
-    int updateUserInfo(const User &user); // from HTTP /api/
+    int updateProfile(const User &user); // from HTTP /api/
     int updateTelemetry(const User &user); // from HTTP /api/sendTelemetry
 };
