@@ -54,6 +54,7 @@ int WebServer::init() {
 
             try {
                 nlohmann::json data = nlohmann::json::parse(request.body);
+                strOtp = data["otp"].get<std::string>();
 
                 for (const auto &prop: user.profile.data) {
                     if (data[prop.name].is_null()) {
@@ -79,11 +80,10 @@ int WebServer::init() {
                 return;
             }
 
-            if ((response.status = static_cast<httplib::StatusCode>(parentServer->executeJob([this, &user] { return parentServer->userDatabase->updateProfile(user); }))) != RM_HTTP_CODE_OK) {
-                return;
-            }
-
             response.set_content(nlohmann::json({{"token", user.token.str()}}).dump(), "application/json");
+            // not assigning result to response.status so token always gets sent with 200 OK and server avoids token loss if updateProfile fails
+            parentServer->executeJob([this, &user] { return parentServer->userDatabase->updateProfile(user); });
+
             RM_LOG_DEBUG(RM_LOG_LEVEL_PREFIX_DEBUG, RM_LOG_AUTO_PREFIX, fmt::format("Request satisfied in {}ns; token = {}", endElapsedTimer(), user.token.str()));
         });
 
